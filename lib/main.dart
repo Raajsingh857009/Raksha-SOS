@@ -1,10 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_ringtone_player/flutter_ringtone_player.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
+import 'package:sensors_plus/sensors_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -54,18 +59,29 @@ class _HomeScreenState extends State<HomeScreen> {
   int _tabIndex = 0;
   bool _sosActive = false;
   bool _sirenOn = false;
+  bool _recordingAudio = false;
+  bool _shakeEnabled = true;
   bool _tripActive = false;
   String _tripPin = '1234';
   int _wrongPinCount = 0;
   String _gpsText = 'GPS Checking...';
   String _trackCode = 'RS-1001';
+  int _batteryLevel = 100;
+  bool _lowBatterySent = false;
   Position? _cachedPosition;
 
   List<GuardianContact> _contacts = [];
   Timer? _liveSyncTimer;
   Timer? _autoSosTimer;
+  Timer? _batteryTimer;
   int _timerSeconds = 15 * 60;
   bool _timerRunning = false;
+
+  final AudioPlayer _sirenPlayer = AudioPlayer();
+  final AudioRecorder _audioRecorder = AudioRecorder();
+  final Battery _battery = Battery();
+  StreamSubscription<AccelerometerEvent>? _shakeSub;
+  final List<int> _shakeTimestamps = [];
 
   Map<String, dynamic>? _trackedData;
   bool _loadingTrack = false;
@@ -83,14 +99,123 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _initUserData();
     _initLocation();
+    _initShakeDetector();
+    _initBatteryMonitor();
   }
 
   @override
   void dispose() {
     _liveSyncTimer?.cancel();
     _autoSosTimer?.cancel();
-    if (_sirenOn) FlutterRingtonePlayer().stop();
+    _batteryTimer?.cancel();
+    _shakeSub?.cancel();
+    _sirenPlayer.dispose();
+    _audioRecorder.dispose();
     super.dispose();
+  }
+
+  /// Generates a loud 2-second sweeping "Wee-Woo" Police Siren WAV in memory
+  Uint8List _buildPoliceSirenWav() {
+    const int sampleRate = 22050;
+    const int seconds = 2;
+    const int numSamples = sampleRate * seconds;
+    const int dataSize = numSamples * 2;
+    final bytes = ByteData(44 + dataSize);
+
+    void writeStr(int offset, String s) {
+      for (int i = 0; i < s.length; i++) {
+        bytes.setUint8(offset + i, s.codeUnitAt(i));
+      }
+    }
+
+    writeStr(0, 'RIFF');
+    bytes.setUint32(4, 36 + dataSize, Endian.little);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    bytes.setUint32(16, 16, Endian.little);
+    bytes.setUint16(20, 1, Endian.little);
+    bytes.setUint16(22, 1, Endian.little);
+    bytes.setUint32(24, sampleRate, Endian.little);
+    bytes.setUint32(28, sampleRate * 2, Endian.little);
+    bytes.setUint16(32, 2, Endian.little);
+    bytes.setUint16(34, 16, Endian.little);
+    writeStr(36, 'data');
+    bytes.setUint32(40, dataSize, Endian.little);
+
+    double phase = 0;
+    for (int i = 0; i < numSamples; i++) {
+      final t = i / sampleRate;
+      final sweep = 0.5 - 0.5 * cos(2 * pi * t / seconds);
+      final freq = 620.0 + 580.0 * sweep;
+      phase += 2 * pi * freq / sampleRate;
+      final sample = (sin(phase) * 0.95).clamp(-1.0, 1.0);
+      bytes.setInt16(44 + i * 2, (sample * 32767).toInt(), Endian.little);
+    }
+    return bytes.buffer.asUint8List();
+  }
+
+  Future<void> _toggleSiren() async {
+    setState(() => _sirenOn = !_sirenOn);
+    if (_sirenOn) {
+      await _sirenPlayer.setReleaseMode(ReleaseMode.loop);
+      await _sirenPlayer.setVolume(1.0);
+      await _sirenPlayer.play(BytesSource(_buildPoliceSirenWav()));
+    } else {
+      await _sirenPlayer.stop();
+    }
+  }
+
+  void _initShakeDetector() {
+    _shakeSub = accelerometerEventStream().listen((event) {
+      if (!_shakeEnabled || _sosActive) return;
+      final gForce = sqrt(event.x * event.x + event.y * event.y + event.z * event.z) / 9.81;
+      if (gForce > 2.6) {
+        final now = DateTime.now().millisecondsSinceEpoch;
+        _shakeTimestamps.removeWhere((t) => now - t > 2500);
+        _shakeTimestamps.add(now);
+        if (_shakeTimestamps.length >= 3) {
+          _shakeTimestamps.clear();
+          _triggerSos(silent: false, reason: 'Shake-to-SOS');
+        }
+      }
+    });
+  }
+
+  void _initBatteryMonitor() {
+    _checkBattery();
+    _batteryTimer = Timer.periodic(const Duration(seconds: 60), (_) => _checkBattery());
+  }
+
+  Future<void> _checkBattery() async {
+    try {
+      final level = await _battery.batteryLevel;
+      if (mounted) setState(() => _batteryLevel = level);
+      if (level <= 10 && !_lowBatterySent && (_tripActive || _sosActive)) {
+        _lowBatterySent = true;
+        await _pushToCloud(status: 'LOW_BATTERY_ALERT', logPoint: true);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _startAudioEvidence() async {
+    try {
+      if (await _audioRecorder.hasPermission()) {
+        final dir = await getApplicationDocumentsDirectory();
+        final filePath =
+            '${dir.path}/sos_evidence_${DateTime.now().millisecondsSinceEpoch}.m4a';
+        await _audioRecorder.start(const RecordConfig(), path: filePath);
+        if (mounted) setState(() => _recordingAudio = true);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _stopAudioEvidence() async {
+    try {
+      if (_recordingAudio) {
+        await _audioRecorder.stop();
+        if (mounted) setState(() => _recordingAudio = false);
+      }
+    } catch (_) {}
   }
 
   Future<void> _initUserData() async {
@@ -170,6 +295,8 @@ class _HomeScreenState extends State<HomeScreen> {
         'to': _toCtrl.text.trim(),
         'lat': pos?.latitude ?? 0.0,
         'lng': pos?.longitude ?? 0.0,
+        'battery': _batteryLevel,
+        'audioEvidence': _recordingAudio,
         'updatedAt': now,
       };
       await http.patch(
@@ -199,15 +326,6 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  void _toggleSiren() {
-    setState(() => _sirenOn = !_sirenOn);
-    if (_sirenOn) {
-      FlutterRingtonePlayer().playAlarm(looping: true, volume: 1.0, asAlarm: true);
-    } else {
-      FlutterRingtonePlayer().stop();
-    }
-  }
-
   Future<void> _callNumber(String number) async {
     final Uri uri = Uri(scheme: 'tel', path: number);
     await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -215,12 +333,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _openGoogleMap(double lat, double lng) async {
     final Uri uri = Uri.parse('https://www.google.com/maps/search/?api=1&query=$lat,$lng');
-    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Google Maps open nahi ho paya')),
-      );
-    }
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
   Future<void> _sendSmsToFirstGuardian(String reason) async {
@@ -236,26 +349,28 @@ class _HomeScreenState extends State<HomeScreen> {
     await launchUrl(smsUri, mode: LaunchMode.externalApplication);
   }
 
-  Future<void> _triggerSos({bool silent = false}) async {
+  Future<void> _triggerSos({bool silent = false, String reason = '1-Tap SOS'}) async {
     setState(() => _sosActive = true);
+    await _startAudioEvidence();
     _startCloudSyncLoop('SOS_EMERGENCY');
-    if (!silent && !_sirenOn) _toggleSiren();
+    if (!silent && !_sirenOn) await _toggleSiren();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('SOS Alert Sent! Track ID: $_trackCode'),
+          content: Text('SOS ($reason) Sent + Audio Recording ON! ID: $_trackCode'),
           backgroundColor: Colors.redAccent,
         ),
       );
     }
     if (!silent && _contacts.isNotEmpty) {
-      await _sendSmsToFirstGuardian('Urgent SOS');
+      await _sendSmsToFirstGuardian(reason);
     }
   }
 
-  void _resolveSos() {
+  Future<void> _resolveSos() async {
     setState(() => _sosActive = false);
-    if (_sirenOn) _toggleSiren();
+    if (_sirenOn) await _toggleSiren();
+    await _stopAudioEvidence();
     if (!_tripActive) _liveSyncTimer?.cancel();
     _pushToCloud(status: _tripActive ? 'LIVE_TRIP' : 'SAFE_CLOSED', logPoint: true);
   }
@@ -271,6 +386,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _tripPin = _pinCtrl.text.trim();
       _tripActive = true;
       _wrongPinCount = 0;
+      _lowBatterySent = false;
     });
     _startCloudSyncLoop('LIVE_TRIP');
     ScaffoldMessenger.of(context).showSnackBar(
@@ -307,7 +423,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 _wrongPinCount++;
                 if (_wrongPinCount >= 2) {
                   Navigator.pop(ctx);
-                  _triggerSos(silent: true);
+                  _triggerSos(silent: true, reason: 'Wrong PIN Alert');
                 }
               }
             },
@@ -328,7 +444,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (_timerSeconds <= 1) {
         t.cancel();
         setState(() => _timerRunning = false);
-        _triggerSos(silent: false);
+        _triggerSos(silent: false, reason: 'Timer Expired');
       } else {
         setState(() => _timerSeconds--);
       }
@@ -366,7 +482,7 @@ class _HomeScreenState extends State<HomeScreen> {
             onPressed: _toggleSiren,
             icon: Icon(_sirenOn ? Icons.volume_off : Icons.campaign,
                 color: _sirenOn ? Colors.redAccent : Colors.amberAccent),
-            tooltip: 'Loud Siren',
+            tooltip: 'Police Siren',
           ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
@@ -395,15 +511,21 @@ class _HomeScreenState extends State<HomeScreen> {
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         Text(
-          'Aapka Live Track ID: $_trackCode (Family ko share karein)',
+          'Track ID: $_trackCode · Battery: $_batteryLevel%',
           style: const TextStyle(fontSize: 12, color: Colors.lightBlueAccent),
         ),
-        const SizedBox(height: 18),
+        if (_recordingAudio)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text('Audio Evidence Recording ON...',
+                style: TextStyle(fontSize: 12, color: Colors.redAccent, fontWeight: FontWeight.bold)),
+          ),
+        const SizedBox(height: 16),
         GestureDetector(
           onTap: () => _triggerSos(silent: false),
           child: Container(
-            width: 176,
-            height: 176,
+            width: 172,
+            height: 172,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: _sosActive ? Colors.red.shade900 : const Color(0xFFE11D48),
@@ -417,7 +539,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 18),
         Row(
           children: [
             Expanded(
@@ -445,7 +567,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 onPressed: _toggleSiren,
                 icon: Icon(_sirenOn ? Icons.stop_circle : Icons.campaign,
                     color: _sirenOn ? Colors.redAccent : Colors.amberAccent),
-                label: Text(_sirenOn ? 'Stop Siren' : 'Loud Siren'),
+                label: Text(_sirenOn ? 'Stop Siren' : 'Police Siren'),
               ),
             ),
             const SizedBox(width: 10),
@@ -460,13 +582,18 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
-        if (_sosActive) ...[
-          const SizedBox(height: 12),
+        const SizedBox(height: 10),
+        SwitchListTile(
+          dense: true,
+          title: const Text('Shake-to-SOS (3x phone hilane par)', style: TextStyle(fontSize: 13)),
+          value: _shakeEnabled,
+          onChanged: (v) => setState(() => _shakeEnabled = v),
+        ),
+        if (_sosActive)
           TextButton(
             onPressed: _resolveSos,
             child: const Text('Main Safe Hoon (Close SOS)'),
           ),
-        ],
       ],
     );
   }
