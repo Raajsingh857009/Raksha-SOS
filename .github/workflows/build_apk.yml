@@ -30,16 +30,17 @@ jobs:
             cp -r /tmp/scaffold/android ./android
           fi
 
-      - name: Add Safety Permissions to AndroidManifest.xml
+      - name: Add Safety Permissions and Map Queries to AndroidManifest.xml
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if ! grep -q "ACCESS_FINE_LOCATION" "$MANIFEST"; then
-            sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"\/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"\/>\n    <uses-permission android:name="android.permission.CALL_PHONE"\/>\n    <uses-permission android:name="android.permission.SEND_SMS"\/>\n    <application/' "$MANIFEST"
+            sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"\/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"\/>\n    <uses-permission android:name="android.permission.CALL_PHONE"\/>\n    <uses-permission android:name="android.permission.SEND_SMS"\/>\n    <queries>\n        <intent><action android:name="android.intent.action.VIEW"\/><data android:scheme="https"\/><\/intent>\n        <intent><action android:name="android.intent.action.DIAL"\/><data android:scheme="tel"\/><\/intent>\n        <intent><action android:name="android.intent.action.SENDTO"\/><data android:scheme="sms"\/><\/intent>\n    <\/queries>\n    <application/' "$MANIFEST"
           fi
 
       - name: Install packages and Build APK
         run: |
           flutter pub get
+          sed -i 's/compileSdkVersion [0-9]*/compileSdkVersion 36/' ~/.pub-cache/hosted/pub.dev/flutter_ringtone_player-*/android/build.gradle || true
           flutter build apk --release
 
       - name: Upload APK
