@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RakshaSOS — Owner Live Command Center</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Inter', system-ui, sans-serif; background-color: #0b1120; color: #f8fafc; }
+    #map { height: 380px; width: 100%; border-radius: 1rem; z-index: 1; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- PIN Lock Overlay -->
+  <div id="lock-screen" class="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-5 shadow-2xl text-center">
+      <div class="w-14 h-14 rounded-2xl bg-rose-600/20 border border-rose-500/40 mx-auto flex items-center justify-center">
+        <i data-lucide="shield-check" class="w-7 h-7 text-rose-400"></i>
+      </div>
+      <div>
+        <h1 class="text-xl font-bold text-white">RakshaSOS Owner Panel</h1>
+        <p class="text-xs text-slate-400 mt-1">Sirf Owner ke liye · Live Map &amp; Evidence Monitor</p>
+      </div>
+      <input id="owner-pin-input" type="password" maxlength="6" placeholder="Enter Owner PIN (9999)"
+        class="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-center text-lg font-mono tracking-widest text-white focus:outline-none focus:border-rose-500" />
+      <p id="pin-err" class="hidden text-xs text-rose-400 font-medium">Galat PIN! Dobara koshish karein.</p>
+      <button id="btn-unlock" type="button"
+        class="w-full py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-sm font-bold text-white transition">
+        Unlock Command Center
+      </button>
+    </div>
+  </div>
+
+  <!-- Header -->
+  <header class="px-4 sm:px-6 py-3.5 bg-slate-900 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-2.5">
+      <div class="w-9 h-9 rounded-xl bg-rose-600 flex items-center justify-center">
+        <i data-lucide="radar" class="w-5 h-5 text-white"></i>
+      </div>
+      <div>
+        <h2 class="text-base font-bold text-white leading-none">RakshaSOS Owner Command Center</h2>
+        <p id="sync-status" class="text-[11px] text-emerald-400 mt-1">Connecting to Firebase...</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <button id="btn-sound-toggle" type="button"
+        class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+        <i data-lucide="volume-2" class="w-3.5 h-3.5 text-amber-400"></i>
+        <span id="sound-label">Alert Sound: ON</span>
+      </button>
+      <button id="btn-refresh" type="button"
+        class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white flex items-center gap-1.5">
+        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+        <span>Refresh</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Emergency Banner -->
+  <div id="sos-banner" class="hidden bg-rose-600 px-4 py-2.5 text-center text-xs font-bold text-white animate-pulse">
+    EMERGENCY SOS ACTIVE — Niche map aur list me laal marker check karein!
+  </div>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6 space-y-5">
+
+    <!-- Stats Row -->
+    <div class="grid grid-cols-3 gap-3">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+        <p class="text-[11px] text-slate-400">Active SOS</p>
+        <p id="stat-sos" class="text-2xl font-extrabold text-rose-400 mt-0.5">0</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+        <p class="text-[11px] text-slate-400">Live Trips</p>
+        <p id="stat-live" class="text-2xl font-extrabold text-amber-400 mt-0.5">0</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+        <p class="text-[11px] text-slate-400">Total Tracked</p>
+        <p id="stat-total" class="text-2xl font-extrabold text-sky-400 mt-0.5">0</p>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+      <!-- Live Map -->
+      <div class="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-bold text-white flex items-center gap-2">
+            <i data-lucide="map-pin" class="w-4 h-4 text-rose-400"></i>
+            Live GPS Map &amp; Phone Trace
+          </h3>
+          <span id="selected-label" class="text-xs text-slate-400">Tap any user to trace route</span>
+        </div>
+        <div id="map"></div>
+      </div>
+
+      <!-- Active Users & Alerts List -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3 flex flex-col">
+        <h3 class="text-sm font-bold text-white">All Users &amp; SOS Alerts</h3>
+        <div id="trips-list" class="space-y-2.5 overflow-y-auto max-h-[380px] pr-1">
+          <p class="text-xs text-slate-400">Loading live data...</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Evidence Trail Table -->
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-bold text-white flex items-center gap-2">
+          <i data-lucide="history" class="w-4 h-4 text-amber-400"></i>
+          Evidence Trail (Police Saboot &amp; Route History)
+        </h3>
+        <button id="btn-copy-evidence" type="button"
+          class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200">
+          Copy Evidence Report
+        </button>
+      </div>
+      <div id="evidence-box" class="text-xs text-slate-400 overflow-x-auto">
+        Kisi bhi user card par tap karein unka poora GPS route aur timestamp dekhne ke liye.
+      </div>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      const DB_URL = 'https://raksha-sos-5bfa3-default-rtdb.asia-southeast1.firebasedatabase.app/trips.json';
+      const OWNER_PIN = '9999';
+      let unlocked = false;
+      let soundOn = true;
+      let selectedCode = null;
+      let allTrips = {};
+      let map = null;
+      let markersLayer = null;
+      let trailLine = null;
+      let pollTimer = null;
+
+      const el = (id) => document.getElementById(id);
+
+      function initMap() {
+        if (map) return;
+        map = L.map('map').setView([28.4595, 77.0266], 11);
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+          attribution: 'Tiles &copy; Esri',
+          maxZoom: 19
+        }).addTo(map);
+        markersLayer = L.layerGroup().addTo(map);
+      }
+
+      function playAlertBeep() {
+        if (!soundOn) return;
+        try {
+          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          gain.gain.value = 0.08;
+          osc.frequency.value = 880;
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.25);
+        } catch (_) {}
+      }
+
+      function renderEvidence(trip) {
+        const box = el('evidence-box');
+        if (!trip || !trip.evidence_trail) {
+          box.innerHTML = '<p class="text-xs text-slate-400">Is trip ke liye abhi koi trail points record nahi hain.</p>';
+          if (trailLine) { map.removeLayer(trailLine); trailLine = null; }
+          return;
+        }
+        const entries = Object.values(trip.evidence_trail).sort((a, b) => (b.time || '').localeCompare(a.time || ''));
+        const latLngs = entries.filter(p => p.lat && p.lng).map(p => [p.lat, p.lng]);
+        if (trailLine) map.removeLayer(trailLine);
+        if (latLngs.length > 1) {
+          trailLine = L.polyline(latLngs, { color: '#f43f5e', weight: 4 }).addTo(map);
+        }
+
+        box.innerHTML = `
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-slate-800 text-slate-400">
+                <th class="py-2 pr-3">Time</th>
+                <th class="py-2 pr-3">Status</th>
+                <th class="py-2 pr-3">Coordinates</th>
+                <th class="py-2">Map</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${entries.slice(0, 25).map(p => `
+                <tr class="border-b border-slate-800/60 text-slate-200">
+                  <td class="py-1.5 pr-3 font-mono">${(p.time || '').replace('T', ' ').slice(0, 19)}</td>
+                  <td class="py-1.5 pr-3 font-semibold ${p.status === 'SOS_EMERGENCY' ? 'text-rose-400' : 'text-sky-300'}">${p.status || ''}</td>
+                  <td class="py-1.5 pr-3 font-mono">${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}</td>
+                  <td class="py-1.5"><a href="https://maps.google.com/?q=${p.lat},${p.lng}" target="_blank" class="text-emerald-400 underline">Open</a></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+      }
+
+      function renderTrips() {
+        const listEl = el('trips-list');
+        const items = Object.values(allTrips || {});
+        let sosCount = 0, liveCount = 0;
+
+        markersLayer.clearLayers();
+        const bounds = [];
+
+        items.sort((a, b) => {
+          if (a.status === 'SOS_EMERGENCY' && b.status !== 'SOS_EMERGENCY') return -1;
+          if (b.status === 'SOS_EMERGENCY' && a.status !== 'SOS_EMERGENCY') return 1;
+          return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+        });
+
+        items.forEach((t) => {
+          if (t.status === 'SOS_EMERGENCY') sosCount++;
+          else if (t.status === 'LIVE_TRIP') liveCount++;
+
+          const lat = Number(t.lat), lng = Number(t.lng);
+          if (lat && lng) {
+            bounds.push([lat, lng]);
+            const color = t.status === 'SOS_EMERGENCY' ? '#ef4444' : (t.status === 'LIVE_TRIP' ? '#f59e0b' : '#10b981');
+            const marker = L.circleMarker([lat, lng], {
+              radius: t.status === 'SOS_EMERGENCY' ? 11 : 8,
+              color: '#ffffff',
+              weight: 2,
+              fillColor: color,
+              fillOpacity: 0.9
+            }).addTo(markersLayer);
+            marker.bindPopup(`<b>${t.trackCode}</b><br>${t.status}<br>${t.from || ''} → ${t.to || ''}<br><a href="https://maps.google.com/?q=${lat},${lng}" target="_blank">Google Maps</a>`);
+          }
+        });
+
+        el('stat-sos').textContent = sosCount;
+        el('stat-live').textContent = liveCount;
+        el('stat-total').textContent = items.length;
+        el('sos-banner').classList.toggle('hidden', sosCount === 0);
+        if (sosCount > 0) playAlertBeep();
+
+        if (!selectedCode && bounds.length > 0) {
+          map.fitBounds(bounds, { padding: [30, 30], maxZoom: 14 });
+        }
+
+        if (items.length === 0) {
+          listEl.innerHTML = '<p class="text-xs text-slate-400">Abhi koi active trip ya SOS nahi hai.</p>';
+          return;
+        }
+
+        listEl.innerHTML = items.map((t) => {
+          const isSos = t.status === 'SOS_EMERGENCY';
+          const isSel = t.trackCode === selectedCode;
+          return `
+            <div data-code="${t.trackCode}" class="trip-card cursor-pointer rounded-xl p-3 border transition ${isSos ? 'bg-rose-950/50 border-rose-600' : 'bg-slate-950 border-slate-800 hover:border-slate-600'} ${isSel ? 'ring-2 ring-sky-400' : ''}">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold text-white">${t.trackCode}</span>
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${isSos ? 'bg-rose-600 text-white' : 'bg-slate-800 text-sky-300'}">${t.status}</span>
+              </div>
+              <p class="text-[11px] text-slate-300 mt-1">${t.from || 'Start'} → ${t.to || 'Dest'}</p>
+              <div class="flex items-center justify-between mt-2 text-[10px] text-slate-400">
+                <span>${Number(t.lat || 0).toFixed(4)}, ${Number(t.lng || 0).toFixed(4)}</span>
+                <a href="https://maps.google.com/?q=${t.lat},${t.lng}" target="_blank" class="text-emerald-400 font-semibold underline" onclick="event.stopPropagation()">Google Map</a>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        if (selectedCode && allTrips[selectedCode]) {
+          renderEvidence(allTrips[selectedCode]);
+        }
+      }
+
+      async function fetchFirebaseData() {
+        try {
+          const res = await fetch(DB_URL);
+          const data = await res.json();
+          allTrips = (data && typeof data === 'object') ? data : {};
+          el('sync-status').textContent = 'Live Synced · ' + new Date().toLocaleTimeString();
+          renderTrips();
+        } catch (err) {
+          el('sync-status').textContent = 'Connection error — retrying...';
+        }
+      }
+
+      el('trips-list').addEventListener('click', (e) => {
+        const card = e.target.closest('.trip-card');
+        if (!card) return;
+        selectedCode = card.getAttribute('data-code');
+        const trip = allTrips[selectedCode];
+        el('selected-label').textContent = `Tracing: ${selectedCode}`;
+        if (trip && trip.lat && trip.lng) {
+          map.setView([Number(trip.lat), Number(trip.lng)], 15);
+        }
+        renderTrips();
+      });
+
+      el('btn-unlock').addEventListener('click', () => {
+        if (el('owner-pin-input').value.trim() === OWNER_PIN) {
+          unlocked = true;
+          el('lock-screen').classList.add('hidden');
+          initMap();
+          fetchFirebaseData();
+          clearInterval(pollTimer);
+          pollTimer = setInterval(fetchFirebaseData, 5000);
+        } else {
+          el('pin-err').classList.remove('hidden');
+        }
+      });
+
+      el('btn-refresh').addEventListener('click', fetchFirebaseData);
+      el('btn-sound-toggle').addEventListener('click', () => {
+        soundOn = !soundOn;
+        el('sound-label').textContent = `Alert Sound: ${soundOn ? 'ON' : 'OFF'}`;
+      });
+
+      el('btn-copy-evidence').addEventListener('click', () => {
+        if (!selectedCode || !allTrips[selectedCode]) return;
+        const t = allTrips[selectedCode];
+        const summary = `RakshaSOS Evidence Report\nTrack ID: ${t.trackCode}\nStatus: ${t.status}\nRoute: ${t.from} -> ${t.to}\nLast GPS: https://maps.google.com/?q=${t.lat},${t.lng}\nUpdated: ${t.updatedAt}`;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(summary);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = summary;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        el('sync-status').textContent = 'Evidence report copied!';
+      });
+
+      if (window.lucide) lucide.createIcons();
+    })();
+  </script>
+</body>
+</html>

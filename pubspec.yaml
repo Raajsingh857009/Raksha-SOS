@@ -1,10 +1,10 @@
 name: raksha_sos
-description: Simple Women Safety App with 1-Tap SOS, Loud Siren, 112/181 Call, PIN-Locked Live Trip, and Family Tracking.
+description: Advanced Women Safety App with Real Police Siren, Shake-to-SOS, Auto Audio Evidence, Low-Battery Alert, PIN-Locked Live Trip, and 112/181 Call.
 publish_to: 'none'
-version: 1.3.0+4
+version: 1.4.0+5
 
 environment:
-  sdk: '>=3.2.0 <4.0.0'
+  sdk: '>=3.4.0 <4.0.0'
 
 dependencies:
   flutter:
@@ -13,7 +13,11 @@ dependencies:
   url_launcher: ^6.3.1
   shared_preferences: ^2.3.2
   http: ^1.2.2
-  flutter_ringtone_player: ^4.0.0+4
+  audioplayers: ^6.8.1
+  sensors_plus: ^7.1.1
+  battery_plus: ^7.1.2
+  record: ^6.2.1
+  path_provider: ^2.1.5
 
 dev_dependencies:
   flutter_test:
