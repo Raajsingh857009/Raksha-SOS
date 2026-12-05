@@ -170,15 +170,35 @@
         } catch (_) {}
       }
 
+      function b64ToBlobUrl(b64) {
+        try {
+          const bin = atob(b64);
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          return URL.createObjectURL(new Blob([arr], { type: 'audio/mp4' }));
+        } catch (_) {
+          return 'data:audio/mp4;base64,' + b64;
+        }
+      }
+
       function renderAudioClips(trip) {
         const box = el('audio-box');
         if (!trip || !trip.audio_clips) {
-          box.innerHTML = '<p class="text-xs text-slate-400">Is user ka abhi koi cloud audio clip upload nahi hua hai.</p>';
+          if (box.dataset.renderedKey !== 'empty') {
+            box.dataset.renderedKey = 'empty';
+            box.innerHTML = '<p class="text-xs text-slate-400">Is user ka abhi koi cloud audio clip upload nahi hua hai.</p>';
+          }
           return;
         }
         const clips = Object.values(trip.audio_clips).sort((a, b) => (b.time || '').localeCompare(a.time || ''));
+        const clipKey = `${trip.trackCode}_${clips.length}`;
+        if (box.dataset.renderedKey === clipKey) return;
+        const playing = Array.from(box.querySelectorAll('audio')).some((a) => !a.paused && !a.ended);
+        if (playing) return;
+        box.dataset.renderedKey = clipKey;
+
         box.innerHTML = clips.map((c, idx) => {
-          const src = `data:audio/mp4;base64,${c.base64 || ''}`;
+          const src = b64ToBlobUrl(c.base64 || '');
           return `
             <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
@@ -186,7 +206,7 @@
                 <p class="text-[11px] text-slate-400">GPS: ${c.lat || ''}, ${c.lng || ''}</p>
               </div>
               <div class="flex items-center gap-2">
-                <audio controls src="${src}" class="h-8 max-w-[220px]"></audio>
+                <audio controls preload="metadata" src="${src}" class="h-8 max-w-[220px]"></audio>
                 <a href="${src}" download="sos_${trip.trackCode}_${idx + 1}.m4a" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold">Download</a>
               </div>
             </div>
