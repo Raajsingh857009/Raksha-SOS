@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
@@ -74,6 +75,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Timer? _liveSyncTimer;
   Timer? _autoSosTimer;
   Timer? _batteryTimer;
+  Timer? _audioChunkTimer;
   int _timerSeconds = 15 * 60;
   bool _timerRunning = false;
 
@@ -108,13 +110,13 @@ class _HomeScreenState extends State<HomeScreen> {
     _liveSyncTimer?.cancel();
     _autoSosTimer?.cancel();
     _batteryTimer?.cancel();
+    _audioChunkTimer?.cancel();
     _shakeSub?.cancel();
     _sirenPlayer.dispose();
     _audioRecorder.dispose();
     super.dispose();
   }
 
-  /// Generates a loud 2-second sweeping "Wee-Woo" Police Siren WAV in memory
   Uint8List _buildPoliceSirenWav() {
     const int sampleRate = 22050;
     const int seconds = 2;
@@ -197,25 +199,74 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (_) {}
   }
 
-  Future<void> _startAudioEvidence() async {
+  Future<void> _startCloudAudioLoop() async {
     try {
-      if (await _audioRecorder.hasPermission()) {
-        final dir = await getApplicationDocumentsDirectory();
-        final filePath =
-            '${dir.path}/sos_evidence_${DateTime.now().millisecondsSinceEpoch}.m4a';
-        await _audioRecorder.start(const RecordConfig(), path: filePath);
-        if (mounted) setState(() => _recordingAudio = true);
-      }
+      if (!await _audioRecorder.hasPermission()) return;
+      if (mounted) setState(() => _recordingAudio = true);
+      await _recordAndUploadOneChunk();
+      _audioChunkTimer?.cancel();
+      _audioChunkTimer = Timer.periodic(const Duration(seconds: 16), (_) async {
+        if (_sosActive) {
+          await _recordAndUploadOneChunk();
+        }
+      });
     } catch (_) {}
   }
 
-  Future<void> _stopAudioEvidence() async {
+  Future<void> _recordAndUploadOneChunk() async {
     try {
-      if (_recordingAudio) {
-        await _audioRecorder.stop();
-        if (mounted) setState(() => _recordingAudio = false);
+      if (await _audioRecorder.isRecording()) {
+        final stoppedPath = await _audioRecorder.stop();
+        if (stoppedPath != null) {
+          await _uploadAudioFileToFirebase(stoppedPath);
+        }
+      }
+      if (!_sosActive) return;
+      final dir = await getApplicationDocumentsDirectory();
+      final filePath = '${dir.path}/sos_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await _audioRecorder.start(
+        const RecordConfig(bitRate: 24000, sampleRate: 16000, numChannels: 1),
+        path: filePath,
+      );
+      Future.delayed(const Duration(seconds: 14), () async {
+        if (await _audioRecorder.isRecording()) {
+          final donePath = await _audioRecorder.stop();
+          if (donePath != null) {
+            await _uploadAudioFileToFirebase(donePath);
+          }
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _uploadAudioFileToFirebase(String path) async {
+    try {
+      final file = File(path);
+      if (!await file.exists()) return;
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty || bytes.length > 900000) return;
+      final b64 = base64Encode(bytes);
+      await http.post(
+        Uri.parse('$kFirebaseDbUrl/trips/$_trackCode/audio_clips.json'),
+        body: jsonEncode({
+          'base64': b64,
+          'time': DateTime.now().toIso8601String(),
+          'lat': _cachedPosition?.latitude ?? 0.0,
+          'lng': _cachedPosition?.longitude ?? 0.0,
+        }),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _stopCloudAudioLoop() async {
+    _audioChunkTimer?.cancel();
+    try {
+      if (await _audioRecorder.isRecording()) {
+        final path = await _audioRecorder.stop();
+        if (path != null) await _uploadAudioFileToFirebase(path);
       }
     } catch (_) {}
+    if (mounted) setState(() => _recordingAudio = false);
   }
 
   Future<void> _initUserData() async {
@@ -351,13 +402,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _triggerSos({bool silent = false, String reason = '1-Tap SOS'}) async {
     setState(() => _sosActive = true);
-    await _startAudioEvidence();
+    _startCloudAudioLoop();
     _startCloudSyncLoop('SOS_EMERGENCY');
     if (!silent && !_sirenOn) await _toggleSiren();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('SOS ($reason) Sent + Audio Recording ON! ID: $_trackCode'),
+          content: Text('SOS ($reason) + Cloud Audio Recording ON! ID: $_trackCode'),
           backgroundColor: Colors.redAccent,
         ),
       );
@@ -370,7 +421,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _resolveSos() async {
     setState(() => _sosActive = false);
     if (_sirenOn) await _toggleSiren();
-    await _stopAudioEvidence();
+    await _stopCloudAudioLoop();
     if (!_tripActive) _liveSyncTimer?.cancel();
     _pushToCloud(status: _tripActive ? 'LIVE_TRIP' : 'SAFE_CLOSED', logPoint: true);
   }
@@ -517,7 +568,7 @@ class _HomeScreenState extends State<HomeScreen> {
         if (_recordingAudio)
           const Padding(
             padding: EdgeInsets.only(top: 6),
-            child: Text('Audio Evidence Recording ON...',
+            child: Text('Cloud Audio Recording ON...',
                 style: TextStyle(fontSize: 12, color: Colors.redAccent, fontWeight: FontWeight.bold)),
           ),
         const SizedBox(height: 16),
