@@ -1,7 +1,7 @@
 name: raksha_sos
 description: Advanced Women Safety App with Real Police Siren, Shake-to-SOS, Auto Audio Evidence, Low-Battery Alert, PIN-Locked Live Trip, and 112/181 Call.
 publish_to: 'none'
-version: 1.4.0+5
+version: 1.5.0+6
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
