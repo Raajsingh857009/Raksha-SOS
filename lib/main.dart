@@ -75,7 +75,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Timer? _liveSyncTimer;
   Timer? _autoSosTimer;
   Timer? _batteryTimer;
-  Timer? _audioChunkTimer;
+  bool _audioLoopRunning = false;
   int _timerSeconds = 15 * 60;
   bool _timerRunning = false;
 
@@ -110,7 +110,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _liveSyncTimer?.cancel();
     _autoSosTimer?.cancel();
     _batteryTimer?.cancel();
-    _audioChunkTimer?.cancel();
+    _audioLoopRunning = false;
     _shakeSub?.cancel();
     _sirenPlayer.dispose();
     _audioRecorder.dispose();
@@ -200,43 +200,34 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _startCloudAudioLoop() async {
+    if (_audioLoopRunning) return;
     try {
       if (!await _audioRecorder.hasPermission()) return;
+      _audioLoopRunning = true;
       if (mounted) setState(() => _recordingAudio = true);
-      await _recordAndUploadOneChunk();
-      _audioChunkTimer?.cancel();
-      _audioChunkTimer = Timer.periodic(const Duration(seconds: 16), (_) async {
-        if (_sosActive) {
-          await _recordAndUploadOneChunk();
-        }
-      });
-    } catch (_) {}
-  }
 
-  Future<void> _recordAndUploadOneChunk() async {
-    try {
-      if (await _audioRecorder.isRecording()) {
-        final stoppedPath = await _audioRecorder.stop();
-        if (stoppedPath != null) {
-          await _uploadAudioFileToFirebase(stoppedPath);
+      while (_sosActive && _audioLoopRunning) {
+        final dir = await getApplicationDocumentsDirectory();
+        final filePath = '${dir.path}/sos_${DateTime.now().millisecondsSinceEpoch}.m4a';
+        await _audioRecorder.start(
+          const RecordConfig(bitRate: 24000, sampleRate: 16000, numChannels: 1),
+          path: filePath,
+        );
+        for (int i = 0; i < 15; i++) {
+          if (!_sosActive || !_audioLoopRunning) break;
+          await Future.delayed(const Duration(seconds: 1));
         }
-      }
-      if (!_sosActive) return;
-      final dir = await getApplicationDocumentsDirectory();
-      final filePath = '${dir.path}/sos_${DateTime.now().millisecondsSinceEpoch}.m4a';
-      await _audioRecorder.start(
-        const RecordConfig(bitRate: 24000, sampleRate: 16000, numChannels: 1),
-        path: filePath,
-      );
-      Future.delayed(const Duration(seconds: 14), () async {
         if (await _audioRecorder.isRecording()) {
           final donePath = await _audioRecorder.stop();
           if (donePath != null) {
             await _uploadAudioFileToFirebase(donePath);
           }
         }
-      });
-    } catch (_) {}
+      }
+    } catch (_) {} finally {
+      _audioLoopRunning = false;
+      if (mounted) setState(() => _recordingAudio = false);
+    }
   }
 
   Future<void> _uploadAudioFileToFirebase(String path) async {
@@ -259,7 +250,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _stopCloudAudioLoop() async {
-    _audioChunkTimer?.cancel();
+    _audioLoopRunning = false;
     try {
       if (await _audioRecorder.isRecording()) {
         final path = await _audioRecorder.stop();
