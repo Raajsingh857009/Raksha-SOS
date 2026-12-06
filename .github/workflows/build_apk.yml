@@ -37,8 +37,9 @@ jobs:
           if ! grep -q "RECORD_AUDIO" "$MANIFEST"; then
             sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"\/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"\/>\n    <uses-permission android:name="android.permission.CALL_PHONE"\/>\n    <uses-permission android:name="android.permission.SEND_SMS"\/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"\/>\n    <queries>\n        <intent><action android:name="android.intent.action.VIEW"\/><data android:scheme="https"\/><\/intent>\n        <intent><action android:name="android.intent.action.DIAL"\/><data android:scheme="tel"\/><\/intent>\n        <intent><action android:name="android.intent.action.SENDTO"\/><data android:scheme="sms"\/><\/intent>\n    <\/queries>\n    <application/' "$MANIFEST"
           fi
-          if [ -d "android_icons" ]; then
-            cp -rf android_icons/* android/app/src/main/res/
+          if [ -f "icon.png" ]; then
+            python3 -m pip install --quiet pillow
+            python3 -c 'from PIL import Image; im=Image.open("icon.png").convert("RGBA"); [im.resize((s,s), Image.Resampling.LANCZOS).save(f"android/app/src/main/res/{d}/ic_launcher.png") for d,s in [("mipmap-mdpi",48),("mipmap-hdpi",72),("mipmap-xhdpi",96),("mipmap-xxhdpi",144),("mipmap-xxxhdpi",192)]]'
           fi
 
       - name: Install packages and Build APK
@@ -51,3 +52,4 @@ jobs:
         with:
           name: RakshaSOS-APK
           path: build/app/outputs/flutter-apk/app-release.apk
+          
