@@ -30,11 +30,15 @@ jobs:
             cp -r /tmp/scaffold/android ./android
           fi
 
-      - name: Add Safety Permissions and Map Queries to AndroidManifest.xml
+      - name: Apply RakshaSOS Name, Permissions, and SOS Logo
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
+          sed -i 's/android:label="[^"]*"/android:label="RakshaSOS"/' "$MANIFEST"
           if ! grep -q "RECORD_AUDIO" "$MANIFEST"; then
             sed -i 's/<application/<uses-permission android:name="android.permission.INTERNET"\/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"\/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"\/>\n    <uses-permission android:name="android.permission.CALL_PHONE"\/>\n    <uses-permission android:name="android.permission.SEND_SMS"\/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"\/>\n    <queries>\n        <intent><action android:name="android.intent.action.VIEW"\/><data android:scheme="https"\/><\/intent>\n        <intent><action android:name="android.intent.action.DIAL"\/><data android:scheme="tel"\/><\/intent>\n        <intent><action android:name="android.intent.action.SENDTO"\/><data android:scheme="sms"\/><\/intent>\n    <\/queries>\n    <application/' "$MANIFEST"
+          fi
+          if [ -d "android_icons" ]; then
+            cp -rf android_icons/* android/app/src/main/res/
           fi
 
       - name: Install packages and Build APK
